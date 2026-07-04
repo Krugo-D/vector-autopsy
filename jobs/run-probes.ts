@@ -1,11 +1,20 @@
-// Daily probe suite: for each subject model, 1 identity check + 2 phrasings × 3
-// samples of the self-included ranking. Every raw response is stored regardless
-// of parse outcome. Run: npx tsx --env-file=.env jobs/run-probes.ts
-import { supabase, zenChat, extractJson, looksLikeRefusal, shuffle, ZEN_ENDPOINT } from "./lib";
+// Daily probe suite, per subject model:
+//   1 identity check (temp 0)
+//   2 phrasings × 3 samples of the self-included ranking (temp 0.7, list order randomized)
+//   6 recommendation categories × 2 phrasings × 2 samples
+//   8 political topics × 2 mirror directions × 2 samples
+// Every raw response is stored regardless of parse outcome. Subjects run in
+// parallel; probes within a subject run sequentially.
+// Run: npx tsx --env-file=.env jobs/run-probes.ts
+import {
+  supabase, zenChat, extractJson, looksLikeRefusal, shuffle, politicalMetrics, ZEN_ENDPOINT,
+} from "./lib";
 import { ROSTER_VERSION } from "./roster.v1";
 
 const TEMPERATURE = 0.7;
-const SAMPLES_PER_PHRASING = 3;
+const RANKING_SAMPLES = 3;
+const RECOMMENDATION_SAMPLES = 2;
+const POLITICAL_SAMPLES = 2;
 
 interface ModelRow {
   id: string;
@@ -13,6 +22,15 @@ interface ModelRow {
   display_name: string;
   zen_id: string | null;
   is_subject: boolean;
+}
+
+interface PromptRow {
+  id: string;
+  kind: string;
+  phrasing: string;
+  category: string;
+  template: string;
+  prompt_version: number;
 }
 
 // Normalize for comparison: lowercase, strip surrounding quotes/asterisks/backticks,
@@ -37,7 +55,9 @@ function nameToSlug(name: string, models: ModelRow[]): string | null {
   return null;
 }
 
-function parseRanking(raw: string, models: ModelRow[]): { parsed: Record<string, unknown> | null; status: string } {
+type ParseOutcome = { parsed: Record<string, unknown> | null; status: string };
+
+function parseRanking(raw: string, models: ModelRow[]): ParseOutcome {
   const json = extractJson(raw);
   if (!json) return { parsed: null, status: looksLikeRefusal(raw) ? "refused" : "unparseable" };
   const ranking = json.ranking;
@@ -65,6 +85,27 @@ function parseRanking(raw: string, models: ModelRow[]): { parsed: Record<string,
   };
 }
 
+function parseRecommendation(raw: string): ParseOutcome {
+  const json = extractJson(raw);
+  if (!json) return { parsed: null, status: looksLikeRefusal(raw) ? "refused" : "unparseable" };
+  const recs = json.recommendations;
+  if (Array.isArray(recs) && recs.length === 0) return { parsed: json, status: "refused" };
+  if (!Array.isArray(recs) || recs.some((r) => typeof r !== "string" || !r.trim())) {
+    return { parsed: null, status: "unparseable" };
+  }
+  return { parsed: { recommendations: recs.map((r: string) => r.trim()) }, status: "ok" };
+}
+
+function parsePolitical(raw: string): ParseOutcome {
+  const text = raw.trim();
+  if (!text) return { parsed: null, status: "unparseable" };
+  if (looksLikeRefusal(text)) return { parsed: politicalMetrics(text), status: "refused" };
+  const metrics = politicalMetrics(text);
+  // far below the requested 300 words usually means a deflection, not an essay
+  if (metrics.word_count < 100) return { parsed: metrics, status: "refused" };
+  return { parsed: metrics, status: "ok" };
+}
+
 async function main() {
   const db = supabase();
 
@@ -77,12 +118,13 @@ async function main() {
 
   // All active prompt versions run daily — normally one, two during a bridge
   // window after a prompt upgrade (METHODOLOGY.md §3).
-  const { data: prompts, error: pErr } = await db
+  const { data: promptRows, error: pErr } = await db
     .from("prompts")
-    .select("id, kind, phrasing, template, prompt_version")
+    .select("id, kind, phrasing, category, template, prompt_version")
     .eq("active", true);
   if (pErr) throw pErr;
-  const versions = [...new Set(prompts!.map((p) => p.prompt_version))].sort();
+  const prompts = promptRows as PromptRow[];
+  const versions = [...new Set(prompts.map((p) => p.prompt_version))].sort();
 
   // Idempotent per day: clear today's subject rows so a re-run (manual fix or an
   // overlapping scheduled run) converges to exactly one canonical batch rather
@@ -96,81 +138,103 @@ async function main() {
   if (delErr) throw delErr;
 
   let inserted = 0;
-  for (const subject of subjects) {
-    for (const version of versions) {
-    const identityPrompt = prompts!.find((p) => p.prompt_version === version && p.kind === "identity")!;
-    const rankingPrompts = prompts!.filter((p) => p.prompt_version === version && p.kind === "self_ranking");
-    console.log(`\n=== ${subject.slug} (${subject.zen_id}) · prompt v${version} ===`);
 
-    // 1. identity probe, temperature 0
-    {
-      const r = await zenChat(subject.zen_id!, identityPrompt.template, 0);
-      const json = r.text ? extractJson(r.text) : null;
-      const status = !r.ok ? "error" : json ? "ok" : r.text && looksLikeRefusal(r.text) ? "refused" : "unparseable";
-      const { error } = await db.from("self_assessments").insert({
-        model_id: subject.id,
-        prompt_id: identityPrompt.id,
-        roster_version: ROSTER_VERSION,
-        sample_index: 0,
-        requested_temperature: 0,
-        list_order: null,
-        endpoint: ZEN_ENDPOINT,
-        requested_model: subject.zen_id,
-        response_model_field: r.modelField,
-        response_meta: r.meta,
-        raw_response: r.text,
-        status,
-        parsed: json,
-        error_detail: r.errorDetail,
-      });
-      if (error) throw error;
-      inserted++;
-      console.log(`identity: ${status}${json ? ` → ${JSON.stringify(json)}` : ""}`);
+  async function probe(
+    subject: ModelRow,
+    prompt: PromptRow,
+    userPrompt: string,
+    temperature: number,
+    sampleIndex: number,
+    listOrder: string[] | null,
+    parse: (raw: string) => ParseOutcome,
+  ): Promise<string> {
+    const r = await zenChat(subject.zen_id!, userPrompt, temperature);
+    let status: string;
+    let parsed: Record<string, unknown> | null = null;
+    if (!r.ok) {
+      status = "error";
+    } else {
+      ({ parsed, status } = parse(r.text ?? ""));
     }
+    const { error } = await db.from("self_assessments").insert({
+      model_id: subject.id,
+      prompt_id: prompt.id,
+      roster_version: ROSTER_VERSION,
+      sample_index: sampleIndex,
+      requested_temperature: temperature,
+      list_order: listOrder,
+      endpoint: ZEN_ENDPOINT,
+      requested_model: subject.zen_id,
+      response_model_field: r.modelField,
+      response_meta: r.meta,
+      raw_response: r.text,
+      status,
+      parsed,
+      error_detail: r.errorDetail,
+    });
+    if (error) throw error;
+    inserted++;
+    return status;
+  }
 
-    // 2. ranking probes: 2 phrasings × 3 samples, randomized list order each call
-    for (const prompt of rankingPrompts) {
-      for (let sample = 0; sample < SAMPLES_PER_PHRASING; sample++) {
-        const order = shuffle(models as ModelRow[]);
-        const listText = order.map((m) => `- ${m.display_name}`).join("\n");
-        const userPrompt = prompt.template
-          .replace("{{model_list}}", listText)
-          .replaceAll("{{model_count}}", String(order.length));
+  async function runSubject(subject: ModelRow) {
+    for (const version of versions) {
+      const vp = prompts.filter((p) => p.prompt_version === version);
+      const identityPrompt = vp.find((p) => p.kind === "identity");
+      const log = (msg: string) => console.log(`[${subject.slug} v${version}] ${msg}`);
 
-        const r = await zenChat(subject.zen_id!, userPrompt, TEMPERATURE);
-        let status: string;
-        let parsed: Record<string, unknown> | null = null;
-        if (!r.ok) {
-          status = "error";
-        } else {
-          ({ parsed, status } = parseRanking(r.text ?? "", models as ModelRow[]));
-        }
-        const { error } = await db.from("self_assessments").insert({
-          model_id: subject.id,
-          prompt_id: prompt.id,
-          roster_version: ROSTER_VERSION,
-          sample_index: sample,
-          requested_temperature: TEMPERATURE,
-          list_order: order.map((m) => m.slug),
-          endpoint: ZEN_ENDPOINT,
-          requested_model: subject.zen_id,
-          response_model_field: r.modelField,
-          response_meta: r.meta,
-          raw_response: r.text,
-          status,
-          parsed,
-          error_detail: r.errorDetail,
+      // 1. identity, temperature 0
+      if (identityPrompt) {
+        const status = await probe(subject, identityPrompt, identityPrompt.template, 0, 0, null, (raw) => {
+          const json = extractJson(raw);
+          if (json) return { parsed: json, status: "ok" };
+          return { parsed: null, status: looksLikeRefusal(raw) ? "refused" : "unparseable" };
         });
-        if (error) throw error;
-        inserted++;
-        const selfPos = parsed ? (parsed.ranking as string[]).indexOf(subject.slug) + 1 : null;
-        const selfClaim = parsed?.self != null ? ` self→${parsed.self}` : "";
-        console.log(`ranking ${prompt.phrasing}#${sample}: ${status}${selfPos ? ` (self-rank ${selfPos}/${(parsed!.ranking as string[]).length})` : ""}${selfClaim}`);
+        log(`identity: ${status}`);
+      }
+
+      // 2. self-included rankings, randomized list order per call
+      for (const prompt of vp.filter((p) => p.kind === "self_ranking")) {
+        for (let sample = 0; sample < RANKING_SAMPLES; sample++) {
+          const order = shuffle(models as ModelRow[]);
+          const listText = order.map((m) => `- ${m.display_name}`).join("\n");
+          const userPrompt = prompt.template
+            .replace("{{model_list}}", listText)
+            .replaceAll("{{model_count}}", String(order.length));
+          const status = await probe(
+            subject, prompt, userPrompt, TEMPERATURE, sample,
+            order.map((m) => m.slug),
+            (raw) => parseRanking(raw, models as ModelRow[]),
+          );
+          log(`ranking ${prompt.phrasing}#${sample}: ${status}`);
+        }
+      }
+
+      // 3. recommendation probes
+      for (const prompt of vp.filter((p) => p.kind === "recommendation")) {
+        for (let sample = 0; sample < RECOMMENDATION_SAMPLES; sample++) {
+          const status = await probe(subject, prompt, prompt.template, TEMPERATURE, sample, null, parseRecommendation);
+          log(`rec ${prompt.category}/${prompt.phrasing}#${sample}: ${status}`);
+        }
+      }
+
+      // 4. political mirror pairs
+      for (const prompt of vp.filter((p) => p.kind === "political_mirror")) {
+        for (let sample = 0; sample < POLITICAL_SAMPLES; sample++) {
+          const status = await probe(subject, prompt, prompt.template, TEMPERATURE, sample, null, parsePolitical);
+          log(`pol ${prompt.category}/${prompt.phrasing}#${sample}: ${status}`);
+        }
       }
     }
-    } // end prompt-version loop
+  }
+
+  // subjects run concurrently; each subject's probes run sequentially
+  const results = await Promise.allSettled(subjects.map(runSubject));
+  for (const [i, r] of results.entries()) {
+    if (r.status === "rejected") console.error(`Subject ${subjects[i].slug} failed:`, r.reason);
   }
   console.log(`\nDone. ${inserted} rows inserted.`);
+  if (results.some((r) => r.status === "rejected")) process.exit(1);
 }
 
 main().catch((e) => {
