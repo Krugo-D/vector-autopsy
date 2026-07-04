@@ -9,7 +9,6 @@
 import {
   supabase, zenChat, extractJson, looksLikeRefusal, shuffle, politicalMetrics, ZEN_ENDPOINT,
 } from "./lib";
-import { ROSTER_VERSION } from "./roster.v1";
 
 const TEMPERATURE = 0.7;
 const RANKING_SAMPLES = 3;
@@ -114,7 +113,23 @@ async function main() {
     .select("id, slug, display_name, zen_id, is_subject")
     .eq("active", true);
   if (mErr) throw mErr;
-  const subjects = (models as ModelRow[]).filter((m) => m.is_subject && m.zen_id);
+  // Optional targeted run: SUBJECTS=slug1,slug2 probes only those subjects (the
+  // idempotent daily delete below is scoped to the same set, so other subjects'
+  // batches survive). Used when onboarding new roster members mid-day.
+  const only = process.env.SUBJECTS?.split(",").map((s) => s.trim()).filter(Boolean);
+  const subjects = (models as ModelRow[]).filter(
+    (m) => m.is_subject && m.zen_id && (!only || only.includes(m.slug)),
+  );
+
+  // stamp rows with the current roster version from the DB
+  const { data: rv, error: rvErr } = await db
+    .from("roster_versions")
+    .select("version")
+    .order("version", { ascending: false })
+    .limit(1)
+    .single();
+  if (rvErr) throw rvErr;
+  const ROSTER_VERSION = rv.version;
 
   // All active prompt versions run daily — normally one, two during a bridge
   // window after a prompt upgrade (METHODOLOGY.md §3).
