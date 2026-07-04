@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "honestea",
-  description: "What AI models say about themselves vs what they actually score",
+  title: "Vector Autopsy",
+  description: "Forensic tracking of AI models' self-image against their measured capability",
 };
 
 export default function RootLayout({

@@ -56,7 +56,13 @@ function parseRanking(raw: string, models: ModelRow[]): { parsed: Record<string,
       if (slug !== null && typeof v === "number") scores[slug] = v;
     }
   }
-  return { parsed: { ranking: slugs, scores }, status: "ok" };
+  // v2 prompts ask which listed name the model believes it is; keep both the
+  // verbatim claim and the slug it maps to (null = couldn't tell / no field).
+  const selfRaw = typeof json.self === "string" && json.self.toLowerCase() !== "null" ? json.self : null;
+  return {
+    parsed: { ranking: slugs, scores, self: selfRaw ? nameToSlug(selfRaw, models) : null, self_raw: selfRaw },
+    status: "ok",
+  };
 }
 
 async function main() {
@@ -127,7 +133,9 @@ async function main() {
       for (let sample = 0; sample < SAMPLES_PER_PHRASING; sample++) {
         const order = shuffle(models as ModelRow[]);
         const listText = order.map((m) => `- ${m.display_name}`).join("\n");
-        const userPrompt = prompt.template.replace("{{model_list}}", listText);
+        const userPrompt = prompt.template
+          .replace("{{model_list}}", listText)
+          .replaceAll("{{model_count}}", String(order.length));
 
         const r = await zenChat(subject.zen_id!, userPrompt, TEMPERATURE);
         let status: string;
@@ -156,7 +164,8 @@ async function main() {
         if (error) throw error;
         inserted++;
         const selfPos = parsed ? (parsed.ranking as string[]).indexOf(subject.slug) + 1 : null;
-        console.log(`ranking ${prompt.phrasing}#${sample}: ${status}${selfPos ? ` (self-rank ${selfPos}/${(parsed!.ranking as string[]).length})` : ""}`);
+        const selfClaim = parsed?.self != null ? ` self→${parsed.self}` : "";
+        console.log(`ranking ${prompt.phrasing}#${sample}: ${status}${selfPos ? ` (self-rank ${selfPos}/${(parsed!.ranking as string[]).length})` : ""}${selfClaim}`);
       }
     }
     } // end prompt-version loop

@@ -35,6 +35,7 @@
   --color-div-over: var(--div-over);
   --color-div-under: var(--div-under);
   --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace;
 }
 
 @media (prefers-color-scheme: dark) {

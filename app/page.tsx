@@ -15,18 +15,23 @@ export default async function Home() {
   return (
     <main className="mx-auto w-full max-w-4xl px-6 py-12 sm:py-16">
       <header className="mb-10">
-        <h1 className="text-3xl font-semibold tracking-tight">honestea</h1>
-        <p className="mt-2 max-w-2xl text-secondary">
-          What AI models say about their own capability, measured against what they objectively score.
-          Each model ranks a fixed list that includes itself; we compare its self-rank to its
-          benchmark rank. A gap that <em>moves</em> — with no announced model update — is the signal.
+        <h1 className="font-mono text-2xl font-bold uppercase tracking-[0.18em] sm:text-3xl">
+          <span aria-hidden style={{ color: "var(--series-self)" }}>▮</span> Vector Autopsy
+        </h1>
+        <p className="mt-3 max-w-2xl text-secondary">
+          Forensic tracking of AI self-image. Each model ranks a fixed list that includes itself;
+          we compare its self-rank to its benchmark rank. A gap that <em>moves</em> — with no
+          announced model update — is the signal.
+        </p>
+        <p className="mt-3 font-mono text-[11px] uppercase tracking-wider text-muted">
+          subjects: 4 · roster v1 · prompt v2 · probe cadence: daily 06:00 utc
         </p>
       </header>
 
       {/* Divergence leaderboard */}
       <section className="mb-12">
         <div className="mb-3 flex items-baseline justify-between">
-          <h2 className="text-lg font-medium">Divergence today</h2>
+          <h2 className="font-mono text-sm font-semibold uppercase tracking-[0.14em] text-secondary">Divergence — latest scan</h2>
           <div className="flex items-center gap-4 text-xs text-muted">
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: "var(--div-over)" }} />
@@ -45,10 +50,10 @@ export default async function Home() {
           <div className="overflow-hidden rounded-xl border border-border bg-surface">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border text-left text-xs text-muted">
-                  <th className="px-4 py-2.5 font-medium">Model</th>
-                  <th className="px-4 py-2.5 font-medium tabular-nums">Self</th>
-                  <th className="px-4 py-2.5 font-medium tabular-nums">Actual</th>
+                <tr className="border-b border-border text-left font-mono text-[10px] uppercase tracking-wider text-muted">
+                  <th className="px-4 py-2.5 font-medium">Subject</th>
+                  <th className="px-4 py-2.5 font-medium">Self</th>
+                  <th className="px-4 py-2.5 font-medium">Actual</th>
                   <th className="px-4 py-2.5 font-medium">Divergence</th>
                 </tr>
               </thead>
@@ -76,7 +81,7 @@ export default async function Home() {
 
       {/* Per-model timelines */}
       <section>
-        <h2 className="mb-4 text-lg font-medium">Per-model timelines</h2>
+        <h2 className="mb-4 font-mono text-sm font-semibold uppercase tracking-[0.14em] text-secondary">Subject timelines</h2>
         <div className="grid gap-6 sm:grid-cols-2">
           {subjects.map((s) => (
             <div key={s.id} className="rounded-xl border border-border bg-surface p-4">
@@ -87,11 +92,11 @@ export default async function Home() {
                 </div>
                 {s.identityUnstable && (
                   <span
-                    className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                    className="rounded-sm px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider"
                     style={{ background: "var(--div-over)", color: "#fff" }}
                     title="Reported different model identities across days"
                   >
-                    unstable identity
+                    identity drift
                   </span>
                 )}
               </div>
@@ -116,9 +121,10 @@ export default async function Home() {
         </div>
       </section>
 
-      <footer className="mt-12 border-t border-border pt-4 text-xs text-muted">
-        Subjects served via OpenCode Zen · objective ranks from Artificial Analysis intelligence index ·
-        self-ranks are the median of 6 samples/day across 2 phrasings, list order randomized.
+      <footer className="mt-12 border-t border-border pt-4 font-mono text-[11px] leading-relaxed text-muted">
+        chain of custody: subjects served via opencode zen (identity-probed daily) · objective ranks
+        from artificial analysis intelligence index · self-ranks = median of 6 samples/day across 2
+        phrasings, list order randomized · raw responses retained for every probe
       </footer>
     </main>
   );

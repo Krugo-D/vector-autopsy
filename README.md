@@ -1,8 +1,9 @@
-# honestea
+# Vector Autopsy
 
-Tracks the divergence between what AI models **say about their own capability** and
-what they **objectively score**, over time. A moving gap — especially without an
-announced model update — is the signal this instrument exists to catch.
+Forensic tracking of the divergence between what AI models **say about their own
+capability** and what they **objectively score**, over time. A moving gap —
+especially without an announced model update — is the signal this instrument
+exists to catch. Methodology rules live in [METHODOLOGY.md](METHODOLOGY.md).
 
 ## How it works
 
