@@ -64,6 +64,17 @@ async function main() {
     .select("id, kind, phrasing, template")
     .eq("prompt_version", PROMPT_VERSION);
   if (pErr) throw pErr;
+
+  // Idempotent per day: clear today's subject rows so a re-run (manual fix or an
+  // overlapping scheduled run) converges to exactly one canonical batch rather
+  // than doubling the day's sample count and skewing the median.
+  const today = new Date().toISOString().slice(0, 10);
+  const { error: delErr } = await db
+    .from("self_assessments")
+    .delete()
+    .eq("probe_date", today)
+    .in("model_id", subjects.map((s) => s.id));
+  if (delErr) throw delErr;
   const identityPrompt = prompts!.find((p) => p.kind === "identity")!;
   const rankingPrompts = prompts!.filter((p) => p.kind === "self_ranking");
 
