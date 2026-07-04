@@ -1,26 +1,64 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* page + ink (from validated reference palette, light) */
+  --background: #f9f9f7;
+  --surface-1: #fcfcfb;
+  --foreground: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #898781;
+  --gridline: #e1e0d9;
+  --baseline: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.1);
+
+  /* two-series categorical: self-assessment vs objective */
+  --series-self: #2a78d6; /* blue — what the model claims */
+  --series-obj: #eb6834; /* orange — what benchmarks say */
+
+  /* diverging pair for divergence sign: overrates ↔ underrates */
+  --div-over: #d03b3b; /* red — claims higher than it scores */
+  --div-under: #2a78d6; /* blue — claims lower than it scores */
+  --div-mid: #f0efec; /* neutral */
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface-1);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-gridline: var(--gridline);
+  --color-baseline: var(--baseline);
+  --color-border: var(--border);
+  --color-series-self: var(--series-self);
+  --color-series-obj: var(--series-obj);
+  --color-div-over: var(--div-over);
+  --color-div-under: var(--div-under);
+  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #0d0d0d;
+    --surface-1: #1a1a19;
+    --foreground: #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+    --gridline: #2c2c2a;
+    --baseline: #383835;
+    --border: rgba(255, 255, 255, 0.1);
+
+    --series-self: #3987e5;
+    --series-obj: #d95926;
+
+    --div-over: #d03b3b;
+    --div-under: #3987e5;
+    --div-mid: #383835;
   }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
 }
