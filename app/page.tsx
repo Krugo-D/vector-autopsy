@@ -3,7 +3,7 @@ import { DivergenceBar } from "@/components/DivergenceBar";
 import { RankTimeline } from "@/components/RankTimeline";
 import { SignedBar } from "@/components/SignedBar";
 
-export const dynamic = "force-dynamic"; // always read fresh from Supabase
+export const dynamic = "force-dynamic"; // always read fresh from Postgres
 const ROSTER_SIZE = 18;
 
 export default async function Home() {

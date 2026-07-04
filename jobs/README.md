@@ -1,6 +1,6 @@
 # jobs/
 
-Daily probe suite, run by GitHub Actions cron (`.github/workflows/daily-probe.yml`)
+Daily probe suite, run by the Railway `cron` service (`jobs/daily.ts`, 06:00 UTC)
 or manually via `npx tsx --env-file=.env jobs/<script>.ts`.
 
 Scripts:

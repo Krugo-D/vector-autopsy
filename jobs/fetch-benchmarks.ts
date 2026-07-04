@@ -1,12 +1,11 @@
 // Daily: fetch Artificial Analysis metrics for every roster model with an aa_slug.
 // Run: npx tsx --env-file=.env jobs/fetch-benchmarks.ts
-import { supabase } from "./lib";
+import { db, q } from "./lib";
 
 const AA_URL = "https://artificialanalysis.ai/api/v2/data/llms/models";
 const METRICS = ["artificial_analysis_intelligence_index", "artificial_analysis_coding_index"] as const;
 
 async function main() {
-  const db = supabase();
   const apiKey = process.env.ARTIFICIAL_ANALYSIS_API_KEY;
   if (!apiKey) throw new Error("Missing ARTIFICIAL_ANALYSIS_API_KEY");
 
@@ -21,12 +20,13 @@ async function main() {
     if (!cur || ii > (cur.evaluations?.artificial_analysis_intelligence_index ?? -1)) bySlug.set(m.slug, m);
   }
 
-  const { data: models, error } = await db.from("models").select("id, slug, aa_slug").not("aa_slug", "is", null);
-  if (error) throw error;
+  const models = await q<{ id: string; slug: string; aa_slug: string }>(
+    "select id, slug, aa_slug from models where aa_slug is not null",
+  );
 
-  const rows = [];
-  for (const m of models!) {
-    const aa = bySlug.get(m.aa_slug!);
+  let stored = 0;
+  for (const m of models) {
+    const aa = bySlug.get(m.aa_slug);
     if (!aa) {
       console.warn(`No AA data for ${m.slug} (aa_slug=${m.aa_slug})`);
       continue;
@@ -34,21 +34,18 @@ async function main() {
     for (const metric of METRICS) {
       const value = aa.evaluations?.[metric];
       if (value == null) continue;
-      rows.push({
-        model_id: m.id,
-        source: "artificial_analysis",
-        metric: metric.replace("artificial_analysis_", ""),
-        value,
-        raw: aa,
-      });
+      await q(
+        `insert into benchmark_snapshots (model_id, source, metric, value, raw)
+         values ($1, 'artificial_analysis', $2, $3, $4)
+         on conflict (model_id, source, metric, snapshot_date)
+         do update set value = excluded.value, raw = excluded.raw, fetched_at = now()`,
+        [m.id, metric.replace("artificial_analysis_", ""), value, JSON.stringify(aa)],
+      );
+      stored++;
     }
   }
-
-  const { error: insErr } = await db
-    .from("benchmark_snapshots")
-    .upsert(rows, { onConflict: "model_id,source,metric,snapshot_date" });
-  if (insErr) throw insErr;
-  console.log(`Stored ${rows.length} benchmark values for ${models!.length} models.`);
+  console.log(`Stored ${stored} benchmark values for ${models.length} models.`);
+  await db().end();
 }
 
 main().catch((e) => {

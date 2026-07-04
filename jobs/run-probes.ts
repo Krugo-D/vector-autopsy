@@ -7,7 +7,7 @@
 // parallel; probes within a subject run sequentially.
 // Run: npx tsx --env-file=.env jobs/run-probes.ts
 import {
-  supabase, zenChat, extractJson, looksLikeRefusal, shuffle, politicalMetrics, PROVIDERS,
+  db, q, zenChat, extractJson, looksLikeRefusal, shuffle, politicalMetrics, PROVIDERS,
 } from "./lib";
 
 const TEMPERATURE = 0.7;
@@ -107,13 +107,9 @@ function parsePolitical(raw: string): ParseOutcome {
 }
 
 async function main() {
-  const db = supabase();
-
-  const { data: models, error: mErr } = await db
-    .from("models")
-    .select("id, slug, display_name, zen_id, is_subject, provider")
-    .eq("active", true);
-  if (mErr) throw mErr;
+  const models = await q<ModelRow>(
+    "select id, slug, display_name, zen_id, is_subject, provider from models where active",
+  );
   // Optional targeted run: SUBJECTS=slug1,slug2 probes only those subjects (the
   // idempotent daily delete below is scoped to the same set, so other subjects'
   // batches survive). Used when onboarding new roster members mid-day.
@@ -129,35 +125,26 @@ async function main() {
   });
 
   // stamp rows with the current roster version from the DB
-  const { data: rv, error: rvErr } = await db
-    .from("roster_versions")
-    .select("version")
-    .order("version", { ascending: false })
-    .limit(1)
-    .single();
-  if (rvErr) throw rvErr;
+  const [rv] = await q<{ version: number }>(
+    "select version from roster_versions order by version desc limit 1",
+  );
   const ROSTER_VERSION = rv.version;
 
   // All active prompt versions run daily — normally one, two during a bridge
   // window after a prompt upgrade (METHODOLOGY.md §3).
-  const { data: promptRows, error: pErr } = await db
-    .from("prompts")
-    .select("id, kind, phrasing, category, template, prompt_version")
-    .eq("active", true);
-  if (pErr) throw pErr;
-  const prompts = promptRows as PromptRow[];
+  const prompts = await q<PromptRow>(
+    "select id, kind, phrasing, category, template, prompt_version from prompts where active",
+  );
   const versions = [...new Set(prompts.map((p) => p.prompt_version))].sort();
 
   // Idempotent per day: clear today's subject rows so a re-run (manual fix or an
   // overlapping scheduled run) converges to exactly one canonical batch rather
   // than doubling the day's sample count and skewing the median.
   const today = new Date().toISOString().slice(0, 10);
-  const { error: delErr } = await db
-    .from("self_assessments")
-    .delete()
-    .eq("probe_date", today)
-    .in("model_id", subjects.map((s) => s.id));
-  if (delErr) throw delErr;
+  await q("delete from self_assessments where probe_date = $1 and model_id = any($2)", [
+    today,
+    subjects.map((s) => s.id),
+  ]);
 
   let inserted = 0;
 
@@ -178,23 +165,23 @@ async function main() {
     } else {
       ({ parsed, status } = parse(r.text ?? ""));
     }
-    const { error } = await db.from("self_assessments").insert({
-      model_id: subject.id,
-      prompt_id: prompt.id,
-      roster_version: ROSTER_VERSION,
-      sample_index: sampleIndex,
-      requested_temperature: temperature,
-      list_order: listOrder,
-      endpoint: PROVIDERS[subject.provider].endpoint,
-      requested_model: subject.zen_id,
-      response_model_field: r.modelField,
-      response_meta: r.meta,
-      raw_response: r.text,
-      status,
-      parsed,
-      error_detail: r.errorDetail,
-    });
-    if (error) throw error;
+    // jsonb columns take stringified JSON (a bare JS array would be sent as a PG array)
+    await q(
+      `insert into self_assessments
+         (model_id, prompt_id, roster_version, sample_index, requested_temperature,
+          list_order, endpoint, requested_model, response_model_field, response_meta,
+          raw_response, status, parsed, error_detail)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [
+        subject.id, prompt.id, ROSTER_VERSION, sampleIndex, temperature,
+        listOrder ? JSON.stringify(listOrder) : null,
+        PROVIDERS[subject.provider].endpoint, subject.zen_id, r.modelField,
+        r.meta ? JSON.stringify(r.meta) : null,
+        r.text, status,
+        parsed ? JSON.stringify(parsed) : null,
+        r.errorDetail,
+      ],
+    );
     inserted++;
     return status;
   }
@@ -256,6 +243,7 @@ async function main() {
     if (r.status === "rejected") console.error(`Subject ${subjects[i].slug} failed:`, r.reason);
   }
   console.log(`\nDone. ${inserted} rows inserted.`);
+  await db().end();
   if (results.some((r) => r.status === "rejected")) process.exit(1);
 }
 

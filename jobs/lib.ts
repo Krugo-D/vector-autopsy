@@ -1,16 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
-import ws from "ws";
-
-export function supabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SECRET_KEY;
-  if (!url || !key) throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SECRET_KEY");
-  return createClient(url, key, {
-    auth: { persistSession: false },
-    // Node 20 has no native WebSocket; the realtime client needs one even though we only do REST.
-    realtime: { transport: ws as unknown as typeof WebSocket },
-  });
-}
+export { db, q } from "../lib/db";
 
 export const ZEN_ENDPOINT = "https://opencode.ai/zen/v1/chat/completions";
 
