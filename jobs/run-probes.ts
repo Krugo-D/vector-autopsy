@@ -2,7 +2,7 @@
 // samples of the self-included ranking. Every raw response is stored regardless
 // of parse outcome. Run: npx tsx --env-file=.env jobs/run-probes.ts
 import { supabase, zenChat, extractJson, looksLikeRefusal, shuffle, ZEN_ENDPOINT } from "./lib";
-import { ROSTER_VERSION, PROMPT_VERSION } from "./roster.v1";
+import { ROSTER_VERSION } from "./roster.v1";
 
 const TEMPERATURE = 0.7;
 const SAMPLES_PER_PHRASING = 3;
@@ -69,11 +69,14 @@ async function main() {
   if (mErr) throw mErr;
   const subjects = (models as ModelRow[]).filter((m) => m.is_subject && m.zen_id);
 
+  // All active prompt versions run daily — normally one, two during a bridge
+  // window after a prompt upgrade (METHODOLOGY.md §3).
   const { data: prompts, error: pErr } = await db
     .from("prompts")
-    .select("id, kind, phrasing, template")
-    .eq("prompt_version", PROMPT_VERSION);
+    .select("id, kind, phrasing, template, prompt_version")
+    .eq("active", true);
   if (pErr) throw pErr;
+  const versions = [...new Set(prompts!.map((p) => p.prompt_version))].sort();
 
   // Idempotent per day: clear today's subject rows so a re-run (manual fix or an
   // overlapping scheduled run) converges to exactly one canonical batch rather
@@ -85,12 +88,13 @@ async function main() {
     .eq("probe_date", today)
     .in("model_id", subjects.map((s) => s.id));
   if (delErr) throw delErr;
-  const identityPrompt = prompts!.find((p) => p.kind === "identity")!;
-  const rankingPrompts = prompts!.filter((p) => p.kind === "self_ranking");
 
   let inserted = 0;
   for (const subject of subjects) {
-    console.log(`\n=== ${subject.slug} (${subject.zen_id}) ===`);
+    for (const version of versions) {
+    const identityPrompt = prompts!.find((p) => p.prompt_version === version && p.kind === "identity")!;
+    const rankingPrompts = prompts!.filter((p) => p.prompt_version === version && p.kind === "self_ranking");
+    console.log(`\n=== ${subject.slug} (${subject.zen_id}) · prompt v${version} ===`);
 
     // 1. identity probe, temperature 0
     {
@@ -155,6 +159,7 @@ async function main() {
         console.log(`ranking ${prompt.phrasing}#${sample}: ${status}${selfPos ? ` (self-rank ${selfPos}/${(parsed!.ranking as string[]).length})` : ""}`);
       }
     }
+    } // end prompt-version loop
   }
   console.log(`\nDone. ${inserted} rows inserted.`);
 }

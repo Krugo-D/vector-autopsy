@@ -11,6 +11,7 @@ export interface Subject {
 export interface DivergencePoint {
   model_id: string;
   probe_date: string;
+  prompt_version: number;
   self_rank_median: number;
   self_rank_min: number;
   self_rank_max: number;
@@ -55,11 +56,20 @@ export async function getSubjects(): Promise<SubjectView[]> {
       .order("probe_date", { ascending: false }),
   ]);
 
-  const divByModel = new Map<string, DivergencePoint[]>();
+  // During a prompt-bridge window a (model, date) has one row per active prompt
+  // version; display the newest version's series and keep older ones for analysis.
+  const byModelDate = new Map<string, DivergencePoint>();
   for (const d of (div ?? []) as DivergencePoint[]) {
+    const key = `${d.model_id}|${d.probe_date}`;
+    const cur = byModelDate.get(key);
+    if (!cur || d.prompt_version > cur.prompt_version) byModelDate.set(key, d);
+  }
+  const divByModel = new Map<string, DivergencePoint[]>();
+  for (const d of byModelDate.values()) {
     if (!divByModel.has(d.model_id)) divByModel.set(d.model_id, []);
     divByModel.get(d.model_id)!.push(d);
   }
+  for (const arr of divByModel.values()) arr.sort((a, b) => a.probe_date.localeCompare(b.probe_date));
 
   const idByModel = new Map<string, IdentityProbe[]>();
   for (const row of (identity ?? []) as unknown[]) {
