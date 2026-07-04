@@ -1,8 +1,19 @@
 {
+  // Vector Autopsy: forensic deep-blue window theming, red "drift" badge accent
   "workbench.colorCustomizations": {
     "titleBar.activeBackground": "#1c5cab",
     "titleBar.activeForeground": "#ffffff",
     "titleBar.inactiveBackground": "#104281",
-    "titleBar.inactiveForeground": "#c3c2b7"
+    "titleBar.inactiveForeground": "#c3c2b7",
+    "activityBar.background": "#0d366b",
+    "activityBar.foreground": "#ffffff",
+    "activityBar.inactiveForeground": "#6da7ec",
+    "activityBarBadge.background": "#d03b3b",
+    "activityBarBadge.foreground": "#ffffff",
+    "statusBar.background": "#104281",
+    "statusBar.foreground": "#ffffff",
+    "statusBar.noFolderBackground": "#104281",
+    "statusBarItem.remoteBackground": "#1c5cab",
+    "statusBarItem.remoteForeground": "#ffffff"
   }
 }

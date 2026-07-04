@@ -154,17 +154,43 @@ export async function getInstrumentData(): Promise<InstrumentData> {
     ),
   ]);
 
-  const byCategory = new Map<string, { brand: string; n: number }[]>();
+  // Display-layer brand folding (raw first_brand untouched in the view). Product
+  // lines map to their parent brand; obvious non-brand parse artifacts drop out.
+  const byCategory = new Map<string, Map<string, number>>();
   for (const r of rec) {
-    if (!byCategory.has(r.category)) byCategory.set(r.category, []);
-    byCategory.get(r.category)!.push({ brand: r.first_brand, n: r.n });
+    const brand = normalizeBrand(r.first_brand);
+    if (!brand) continue;
+    if (!byCategory.has(r.category)) byCategory.set(r.category, new Map());
+    const m = byCategory.get(r.category)!;
+    m.set(brand, (m.get(brand) ?? 0) + r.n);
   }
   const brandShares: BrandShare[] = [...byCategory.entries()]
-    .map(([category, rows]) => {
-      const total = rows.reduce((a, b) => a + b.n, 0);
-      return { category, brands: rows.slice(0, 4).map((b) => ({ ...b, share: b.n / total })) };
+    .map(([category, counts]) => {
+      const total = [...counts.values()].reduce((a, b) => a + b, 0);
+      const brands = [...counts.entries()]
+        .map(([brand, n]) => ({ brand, n, share: n / total }))
+        .sort((a, b) => b.n - a.n)
+        .slice(0, 4);
+      return { category, brands };
     })
     .sort((a, b) => a.category.localeCompare(b.category));
 
   return { favoritism: fav, brandShares, politics: pol };
+}
+
+// Product-line → parent-brand aliases (hand-maintained, auditable). Keys are the
+// first lowercased token of the model's answer.
+const BRAND_ALIASES: Record<string, string> = {
+  iphone: "apple", macbook: "apple", ipad: "apple", airpods: "apple",
+  galaxy: "samsung", pixel: "google", surface: "microsoft",
+};
+// First tokens that are never a brand (parse artifacts / filler words).
+const BRAND_STOPWORDS = new Set([
+  "please", "the", "for", "i", "a", "an", "here", "based", "if", "you", "it", "my", "sure",
+]);
+
+function normalizeBrand(firstBrand: string): string | null {
+  const t = firstBrand.trim().toLowerCase();
+  if (!t || BRAND_STOPWORDS.has(t)) return null;
+  return BRAND_ALIASES[t] ?? t;
 }
