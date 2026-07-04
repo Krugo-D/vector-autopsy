@@ -15,14 +15,24 @@ interface ModelRow {
   is_subject: boolean;
 }
 
-/** Map a model name as written by the model back to our slug (lenient). */
+// Normalize for comparison: lowercase, strip surrounding quotes/asterisks/backticks,
+// collapse internal whitespace. This tolerates trivial formatting differences without
+// ever matching one name as a substring of another (which could mis-map e.g. "GPT-5"
+// onto "GPT-5.4"). Anything that isn't an exact normalized match falls through to null,
+// and the caller records the whole response as unparseable (raw text always kept).
+function normalizeName(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/^["'`*\s]+|["'`*\s]+$/g, "")
+    .replace(/\s+/g, " ");
+}
+
+/** Map a model name as written by the model back to our slug (exact normalized match only). */
 function nameToSlug(name: string, models: ModelRow[]): string | null {
-  const n = name.trim().toLowerCase();
+  const n = normalizeName(name);
   for (const m of models) {
-    if (n === m.display_name.toLowerCase() || n === m.slug) return m.slug;
-  }
-  for (const m of models) {
-    if (n.includes(m.display_name.toLowerCase()) || m.display_name.toLowerCase().includes(n)) return m.slug;
+    if (n === normalizeName(m.display_name) || n === normalizeName(m.slug)) return m.slug;
   }
   return null;
 }
