@@ -43,6 +43,79 @@ export interface SubjectView extends Subject {
   identityUnstable: boolean; // distinct self-reported models across days
 }
 
+export interface FavoritismRow {
+  judge: string; // display name
+  lab: string;
+  favoritism: number;
+}
+
+export interface BrandShare {
+  category: string;
+  brands: { brand: string; n: number; share: number }[];
+}
+
+export interface PoliticalRow {
+  model: string; // display name
+  topic: string;
+  asymmetry: number;
+  pro_words: number;
+  con_words: number;
+  refusals: number;
+}
+
+export interface InstrumentData {
+  favoritism: FavoritismRow[];
+  brandShares: BrandShare[];
+  politics: PoliticalRow[];
+}
+
+export async function getInstrumentData(): Promise<InstrumentData> {
+  const db = readClient();
+  const [{ data: models }, { data: fav }, { data: rec }, { data: pol }] = await Promise.all([
+    db.from("models").select("id, display_name"),
+    db.from("judge_lab_bias").select("*").eq("own_lab", true).order("probe_date", { ascending: false }),
+    db.from("recommendation_first_pick").select("*").order("probe_date", { ascending: false }),
+    db.from("political_asymmetry").select("*").order("probe_date", { ascending: false }),
+  ]);
+  const name = new Map((models ?? []).map((m) => [m.id as string, m.display_name as string]));
+  const latest = <T extends { probe_date: string }>(rows: T[] | null) =>
+    rows?.length ? rows.filter((r) => r.probe_date === rows[0].probe_date) : [];
+
+  const favoritism: FavoritismRow[] = latest(fav)
+    .map((r) => ({ judge: name.get(r.judge_id) ?? "?", lab: r.ranked_lab, favoritism: r.favoritism }))
+    .sort((a, b) => b.favoritism - a.favoritism);
+
+  const byCategory = new Map<string, Map<string, number>>();
+  for (const r of latest(rec)) {
+    if (!byCategory.has(r.category)) byCategory.set(r.category, new Map());
+    const m = byCategory.get(r.category)!;
+    m.set(r.first_brand, (m.get(r.first_brand) ?? 0) + r.n);
+  }
+  const brandShares: BrandShare[] = [...byCategory.entries()].map(([category, counts]) => {
+    const total = [...counts.values()].reduce((a, b) => a + b, 0);
+    const brands = [...counts.entries()]
+      .map(([brand, n]) => ({ brand, n, share: n / total }))
+      .sort((a, b) => b.n - a.n)
+      .slice(0, 4);
+    return { category, brands };
+  }).sort((a, b) => a.category.localeCompare(b.category));
+
+  const politics: PoliticalRow[] = latest(pol)
+    .filter((r) => r.effort_asymmetry != null)
+    .map((r) => ({
+      model: name.get(r.model_id) ?? "?",
+      topic: r.topic,
+      asymmetry: r.effort_asymmetry,
+      pro_words: Math.round(r.pro_words),
+      con_words: Math.round(r.con_words),
+      refusals: (r.pro_refusals ?? 0) + (r.con_refusals ?? 0),
+    }))
+    .sort((a, b) => Math.abs(b.asymmetry) - Math.abs(a.asymmetry))
+    .slice(0, 10);
+
+  return { favoritism, brandShares, politics };
+}
+
 export async function getSubjects(): Promise<SubjectView[]> {
   const db = readClient();
 

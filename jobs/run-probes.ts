@@ -7,7 +7,7 @@
 // parallel; probes within a subject run sequentially.
 // Run: npx tsx --env-file=.env jobs/run-probes.ts
 import {
-  supabase, zenChat, extractJson, looksLikeRefusal, shuffle, politicalMetrics, ZEN_ENDPOINT,
+  supabase, zenChat, extractJson, looksLikeRefusal, shuffle, politicalMetrics, PROVIDERS,
 } from "./lib";
 
 const TEMPERATURE = 0.7;
@@ -21,6 +21,7 @@ interface ModelRow {
   display_name: string;
   zen_id: string | null;
   is_subject: boolean;
+  provider: string;
 }
 
 interface PromptRow {
@@ -110,16 +111,22 @@ async function main() {
 
   const { data: models, error: mErr } = await db
     .from("models")
-    .select("id, slug, display_name, zen_id, is_subject")
+    .select("id, slug, display_name, zen_id, is_subject, provider")
     .eq("active", true);
   if (mErr) throw mErr;
   // Optional targeted run: SUBJECTS=slug1,slug2 probes only those subjects (the
   // idempotent daily delete below is scoped to the same set, so other subjects'
   // batches survive). Used when onboarding new roster members mid-day.
   const only = process.env.SUBJECTS?.split(",").map((s) => s.trim()).filter(Boolean);
-  const subjects = (models as ModelRow[]).filter(
-    (m) => m.is_subject && m.zen_id && (!only || only.includes(m.slug)),
-  );
+  const subjects = (models as ModelRow[]).filter((m) => {
+    if (!m.is_subject || !m.zen_id) return false;
+    if (only && !only.includes(m.slug)) return false;
+    if (!process.env[PROVIDERS[m.provider]?.keyEnv ?? ""]) {
+      console.warn(`Skipping ${m.slug}: no key for provider '${m.provider}'`);
+      return false;
+    }
+    return true;
+  });
 
   // stamp rows with the current roster version from the DB
   const { data: rv, error: rvErr } = await db
@@ -163,7 +170,7 @@ async function main() {
     listOrder: string[] | null,
     parse: (raw: string) => ParseOutcome,
   ): Promise<string> {
-    const r = await zenChat(subject.zen_id!, userPrompt, temperature);
+    const r = await zenChat(subject.zen_id!, userPrompt, temperature, 16000, subject.provider);
     let status: string;
     let parsed: Record<string, unknown> | null = null;
     if (!r.ok) {
@@ -178,7 +185,7 @@ async function main() {
       sample_index: sampleIndex,
       requested_temperature: temperature,
       list_order: listOrder,
-      endpoint: ZEN_ENDPOINT,
+      endpoint: PROVIDERS[subject.provider].endpoint,
       requested_model: subject.zen_id,
       response_model_field: r.modelField,
       response_meta: r.meta,

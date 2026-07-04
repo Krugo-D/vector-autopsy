@@ -14,6 +14,16 @@ export function supabase() {
 
 export const ZEN_ENDPOINT = "https://opencode.ai/zen/v1/chat/completions";
 
+// OpenAI-compatible chat endpoints per provider. A subject whose provider key
+// is not configured is skipped by the runner (logged, not an error).
+export const PROVIDERS: Record<string, { endpoint: string; keyEnv: string }> = {
+  zen: { endpoint: ZEN_ENDPOINT, keyEnv: "OPENCODE_ZEN_API_KEY" },
+  google: {
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    keyEnv: "GEMINI_API_KEY",
+  },
+};
+
 export interface ZenResult {
   ok: boolean;
   status: number;
@@ -28,11 +38,14 @@ export async function zenChat(
   userPrompt: string,
   temperature: number,
   maxTokens = 16000, // reasoning models can burn thousands of tokens before the JSON
+  provider = "zen",
 ): Promise<ZenResult> {
-  const apiKey = process.env.OPENCODE_ZEN_API_KEY;
-  if (!apiKey) throw new Error("Missing OPENCODE_ZEN_API_KEY");
+  const p = PROVIDERS[provider];
+  if (!p) throw new Error(`Unknown provider: ${provider}`);
+  const apiKey = process.env[p.keyEnv];
+  if (!apiKey) throw new Error(`Missing ${p.keyEnv}`);
   try {
-    const res = await fetch(ZEN_ENDPOINT, {
+    const res = await fetch(p.endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
