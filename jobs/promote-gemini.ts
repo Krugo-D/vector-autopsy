@@ -6,7 +6,7 @@
 // on the Railway cron service.
 // Run: npx tsx --env-file=.env jobs/promote-gemini.ts
 // First targeted batch:
-//   SUBJECTS=gemini-3-flash npx tsx --env-file=.env jobs/run-probes.ts
+//   SUBJECTS=gemini-3-5-flash npx tsx --env-file=.env jobs/run-probes.ts
 import { db, q } from "./lib";
 
 async function main() {
@@ -16,8 +16,8 @@ async function main() {
      on conflict (version) do nothing`,
   );
   await q(
-    `update models set is_subject = true, provider = 'google', zen_id = 'gemini-3-flash'
-     where slug = 'gemini-3-flash'`,
+    `update models set is_subject = true, provider = 'google', zen_id = 'gemini-3.5-flash'
+     where slug = 'gemini-3-5-flash'`,
   );
   console.log(await q("select slug, provider from models where is_subject order by slug"));
   await db().end();

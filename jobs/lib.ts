@@ -4,13 +4,43 @@ export const ZEN_ENDPOINT = "https://opencode.ai/zen/v1/chat/completions";
 
 // OpenAI-compatible chat endpoints per provider. A subject whose provider key
 // is not configured is skipped by the runner (logged, not an error).
-export const PROVIDERS: Record<string, { endpoint: string; keyEnv: string }> = {
-  zen: { endpoint: ZEN_ENDPOINT, keyEnv: "OPENCODE_ZEN_API_KEY" },
+// minIntervalMs: minimum spacing between request *starts* for this provider, to
+// stay under its rate limit. gemini-2.5-flash free tier is 10 req/min + 250/day
+// per model; 7s spacing = ~8.5/min stays under the RPM cap with margin, and the
+// 429 retry below absorbs any jitter. Zen has no low RPM cap (0 = unthrottled).
+export const PROVIDERS: Record<string, { endpoint: string; keyEnv: string; minIntervalMs: number }> = {
+  zen: { endpoint: ZEN_ENDPOINT, keyEnv: "OPENCODE_ZEN_API_KEY", minIntervalMs: 0 },
   google: {
     endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     keyEnv: "GEMINI_API_KEY",
+    minIntervalMs: 7000,
   },
 };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Per-provider serialized rate gate: chains callers so each request starts at
+// least minIntervalMs after the previous one for the same provider.
+const gateChain: Record<string, Promise<void>> = {};
+const gateLast: Record<string, number> = {};
+async function rateGate(provider: string): Promise<void> {
+  const interval = PROVIDERS[provider]?.minIntervalMs ?? 0;
+  if (!interval) return;
+  const prev = gateChain[provider] ?? Promise.resolve();
+  let release!: () => void;
+  gateChain[provider] = new Promise<void>((r) => (release = r));
+  await prev;
+  const wait = Math.max(0, (gateLast[provider] ?? 0) + interval - Date.now());
+  if (wait) await sleep(wait);
+  gateLast[provider] = Date.now();
+  release();
+}
+
+// Parse Gemini's suggested retry delay (e.g. "retryDelay": "2s") from a 429 body.
+function retryDelayMs(body: string): number | null {
+  const m = body.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/);
+  return m ? Math.ceil(parseFloat(m[1]) * 1000) : null;
+}
 
 export interface ZenResult {
   ok: boolean;
@@ -33,20 +63,29 @@ export async function zenChat(
   const apiKey = process.env[p.keyEnv];
   if (!apiKey) throw new Error(`Missing ${p.keyEnv}`);
   try {
-    const res = await fetch(p.endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: "user", content: userPrompt }],
-        temperature,
-        max_tokens: maxTokens,
-      }),
-    });
-    const bodyText = await res.text();
+    let res: Response;
+    let bodyText: string;
+    // Up to 8 attempts on 429 (rate limit), honoring the provider's retryDelay.
+    for (let attempt = 0; ; attempt++) {
+      await rateGate(provider);
+      res = await fetch(p.endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: userPrompt }],
+          temperature,
+          max_tokens: maxTokens,
+        }),
+      });
+      bodyText = await res.text();
+      if (res.status !== 429 || attempt >= 7) break;
+      const backoff = retryDelayMs(bodyText) ?? p.minIntervalMs ?? 2000;
+      await sleep(backoff + 500 * attempt);
+    }
     if (!res.ok) {
       return { ok: false, status: res.status, text: null, modelField: null, meta: null, errorDetail: bodyText.slice(0, 2000) };
     }
