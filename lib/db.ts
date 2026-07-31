@@ -21,7 +21,42 @@ export function db(): Pool {
   return pool;
 }
 
+// Postgres runs in serverless mode, so it may be asleep when a query arrives:
+// the daily cron container and the first web request after an idle period both
+// hit a database that is still booting and refuse the connection outright.
+// Retry those failures until it comes up, so a wake costs latency, not a lost
+// run. Errors from the query itself (bad SQL, constraint violations) carry no
+// syscall code and propagate immediately.
+const WAKE_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "EAI_AGAIN",
+]);
+
+const WAKE_TIMEOUT_MS = 120_000;
+
+function isWakeError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  return typeof code === "string" && WAKE_ERROR_CODES.has(code);
+}
+
 export async function q<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
-  const res = await db().query(text, params);
-  return res.rows as T[];
+  const deadline = Date.now() + WAKE_TIMEOUT_MS;
+  let backoffMs = 500;
+
+  for (;;) {
+    try {
+      const res = await db().query(text, params);
+      return res.rows as T[];
+    } catch (err) {
+      if (!isWakeError(err) || Date.now() >= deadline) throw err;
+      const code = (err as NodeJS.ErrnoException).code;
+      console.warn(`Postgres unreachable (${code}); retrying in ${backoffMs}ms — it is likely waking from sleep.`);
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      backoffMs = Math.min(backoffMs * 2, 5_000);
+    }
+  }
 }
