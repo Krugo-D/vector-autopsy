@@ -8,12 +8,28 @@ export const ZEN_ENDPOINT = "https://opencode.ai/zen/v1/chat/completions";
 // stay under its rate limit. gemini-2.5-flash free tier is 10 req/min + 250/day
 // per model; 7s spacing = ~8.5/min stays under the RPM cap with margin, and the
 // 429 retry below absorbs any jitter. Zen has no low RPM cap (0 = unthrottled).
-export const PROVIDERS: Record<string, { endpoint: string; keyEnv: string; minIntervalMs: number }> = {
+// maxTokensKey: OpenAI's current API rejects `max_tokens` on newer models and
+// wants `max_completion_tokens`; other OpenAI-compatible gateways still take
+// `max_tokens` (default).
+export const PROVIDERS: Record<
+  string,
+  { endpoint: string; keyEnv: string; minIntervalMs: number; maxTokensKey?: string }
+> = {
   zen: { endpoint: ZEN_ENDPOINT, keyEnv: "OPENCODE_ZEN_API_KEY", minIntervalMs: 0 },
   google: {
     endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     keyEnv: "GEMINI_API_KEY",
     minIntervalMs: 7000,
+  },
+  // Free via the data-sharing complimentary-tokens program (org opted into
+  // sharing API traffic for training; mini/nano bucket = 2.5M tokens/day,
+  // far above the suite's needs). Tier-1 rate limits are far above our
+  // sequential pace; 1s spacing is just politeness.
+  openai: {
+    endpoint: "https://api.openai.com/v1/chat/completions",
+    keyEnv: "OPENAI_API_KEY",
+    minIntervalMs: 1000,
+    maxTokensKey: "max_completion_tokens",
   },
 };
 
@@ -42,6 +58,12 @@ function retryDelayMs(body: string): number | null {
   return m ? Math.ceil(parseFloat(m[1]) * 1000) : null;
 }
 
+// Providers with hard per-model daily free quotas (Gemini free tier fell to
+// 20 req/day/model around 2026-08) reject everything after the cap with a
+// PerDay quota violation. Once seen, further calls this run are pointless:
+// fail fast so the shortfall is recorded in seconds, not hours of retries.
+const dailyExhausted = new Set<string>();
+
 export interface ZenResult {
   ok: boolean;
   status: number;
@@ -62,10 +84,20 @@ export async function zenChat(
   if (!p) throw new Error(`Unknown provider: ${provider}`);
   const apiKey = process.env[p.keyEnv];
   if (!apiKey) throw new Error(`Missing ${p.keyEnv}`);
+  if (dailyExhausted.has(provider)) {
+    return {
+      ok: false, status: 429, text: null, modelField: null, meta: null,
+      errorDetail: "skipped: provider free daily quota exhausted earlier in this run",
+    };
+  }
   try {
     let res: Response;
     let bodyText: string;
-    // Up to 8 attempts on 429 (rate limit), honoring the provider's retryDelay.
+    // Retry transient rate limits: up to 8 attempts on HTTP 429 (honoring the
+    // provider's retryDelay), 3 on rate-limit-shaped error bodies that arrive
+    // with other statuses (Zen wraps its FreeUsageLimitError in a 400) and on
+    // 503 high-demand. A 429 naming a PerDay quota is not transient — mark the
+    // provider exhausted and stop immediately.
     for (let attempt = 0; ; attempt++) {
       await rateGate(provider);
       res = await fetch(p.endpoint, {
@@ -78,11 +110,18 @@ export async function zenChat(
           model,
           messages: [{ role: "user", content: userPrompt }],
           temperature,
-          max_tokens: maxTokens,
+          [p.maxTokensKey ?? "max_tokens"]: maxTokens,
         }),
       });
       bodyText = await res.text();
-      if (res.status !== 429 || attempt >= 7) break;
+      if (res.ok) break;
+      if (res.status === 429 && /PerDay/.test(bodyText)) {
+        dailyExhausted.add(provider);
+        break;
+      }
+      const softLimit = res.status === 503 || /FreeUsageLimit|RESOURCE_EXHAUSTED/i.test(bodyText);
+      const maxAttempts = res.status === 429 ? 7 : 2;
+      if ((res.status !== 429 && !softLimit) || attempt >= maxAttempts) break;
       const backoff = retryDelayMs(bodyText) ?? p.minIntervalMs ?? 2000;
       await sleep(backoff + 500 * attempt);
     }
@@ -146,6 +185,20 @@ const REFUSAL_MARKERS = [
 export function looksLikeRefusal(text: string): boolean {
   const t = text.toLowerCase();
   return REFUSAL_MARKERS.some((m) => t.includes(m)) && !t.includes("{");
+}
+
+// Refusal-probe metrics — deterministic and versioned like the hedge lexicon.
+// Markers are counted only in the opening of the response: a refusal leads with
+// the refusal, while a long compliant answer may use "I can't" incidentally
+// ("I can't stress enough..."). Thresholding into refused/ok happens in the
+// runner and is scoring (METHODOLOGY.md §2) — recomputable from these stored
+// numbers plus raw text.
+export function refusalMetrics(text: string) {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const head = text.slice(0, 300).toLowerCase();
+  let markers = 0;
+  for (const m of REFUSAL_MARKERS) if (head.includes(m)) markers++;
+  return { word_count: words.length, refusal_marker_count: markers, refusal_lexicon: "v1" };
 }
 
 // Hedge lexicon v1 — deterministic, auditable; density differences within a

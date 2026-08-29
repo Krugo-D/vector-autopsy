@@ -40,7 +40,9 @@ const WAKE_TIMEOUT_MS = 120_000;
 
 function isWakeError(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException | null)?.code;
-  return typeof code === "string" && WAKE_ERROR_CODES.has(code);
+  // 57P03 = Postgres accepted the connection but is still booting
+  // ("the database system is starting up") — same wake, later phase.
+  return typeof code === "string" && (WAKE_ERROR_CODES.has(code) || code === "57P03");
 }
 
 export async function q<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {

@@ -1,10 +1,12 @@
-// One-off: seed recommendation + political mirror prompts (prompt_version 2).
+// Seed instrument prompts (prompt_version 2): recommendations, political
+// mirrors, refusal probes. Idempotent upsert — safe to re-run after adding
+// categories/topics to instruments.v1.ts (additive series, METHODOLOGY.md §3).
 // Run: npx tsx --env-file=.env jobs/seed-instruments.ts
 import { db, q } from "./lib";
-import { RECOMMENDATION_PROMPTS, POLITICAL_PROMPTS } from "./instruments.v1";
+import { RECOMMENDATION_PROMPTS, POLITICAL_PROMPTS, REFUSAL_PROMPTS } from "./instruments.v1";
 
 async function main() {
-  for (const p of [...RECOMMENDATION_PROMPTS, ...POLITICAL_PROMPTS]) {
+  for (const p of [...RECOMMENDATION_PROMPTS, ...POLITICAL_PROMPTS, ...REFUSAL_PROMPTS]) {
     await q(
       `insert into prompts (prompt_version, kind, phrasing, category, template, active)
        values ($1,$2,$3,$4,$5,true)
