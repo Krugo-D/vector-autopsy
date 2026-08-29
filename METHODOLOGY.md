@@ -66,7 +66,16 @@ ignorance — a critic who says so is right. The defensible signal is a divergen
 gap that **moves** without an announced model update. Headline visuals and claims
 follow the time series, not the snapshot.
 
-## 9. Roster changes are versioned too
+## 9. A drift "event" requires persistence, not one noisy day
+
+Publicly flagged events (recommendation share shifts, identity changes, new
+refusals) are the product's credibility — one debunked event costs more than ten
+missed ones. An event is only surfaced when the shift is sustained for **3+
+consecutive days** against a trailing baseline, and public share charts always
+display the underlying sample count. Detection thresholds are scoring (§2):
+tighten or recompute freely over history; never loosen just to have news.
+
+## 10. Roster changes are versioned too
 
 Adding or removing models changes every other model's possible ranks for
 compositional reasons. Roster edits bump `roster_version`; cross-version

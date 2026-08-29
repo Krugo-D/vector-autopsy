@@ -19,6 +19,21 @@
   --div-over: #d03b3b; /* red — claims higher than it scores */
   --div-under: #2a78d6; /* blue — claims lower than it scores */
   --div-mid: #f0efec; /* neutral */
+
+  /* categorical slots 1–5 for brand-share series (validated adjacent-pair
+     order from the reference palette; light slots 3–5 are sub-3:1 on this
+     surface → relief rule: charts always direct-label + legend + tooltip) */
+  --cat-1: #2a78d6;
+  --cat-2: #008300;
+  --cat-3: #e87ba4;
+  --cat-4: #eda100;
+  --cat-5: #1baf7a;
+  --cat-other: #898781;
+
+  /* status (fixed, never themed) */
+  --status-good: #0ca30c;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
 }
 
 @theme inline {
@@ -55,6 +70,13 @@
     --div-over: #d03b3b;
     --div-under: #3987e5;
     --div-mid: #383835;
+
+    --cat-1: #3987e5;
+    --cat-2: #008300;
+    --cat-3: #d55181;
+    --cat-4: #c98500;
+    --cat-5: #199e70;
+    --cat-other: #898781;
   }
 }
 
